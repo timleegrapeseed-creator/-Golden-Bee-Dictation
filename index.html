@@ -130,7 +130,7 @@ function checkMilestone(rows){
   clearTimeout(milestoneTimeout);milestoneTimeout=setTimeout(()=>toast.classList.remove('visible'),4200);
 }
 function renderHistory(){if(!activeStudent)return;const rows=getHistory(),correct=rows.filter(x=>x.correct).length,unique=Object.values(completed).reduce((n,a)=>n+new Set(a).size,0);el('historyStats').textContent=`${rows.length} lượt kiểm tra • ${correct} lượt đúng • ${unique}/700 câu đã viết đúng ít nhất một lần`;const list=el('historyList');list.replaceChildren();rows.slice(-30).reverse().forEach(r=>{const li=document.createElement('li');const dt=new Date(r.date);li.textContent=`${dt.toLocaleString('vi-VN')} · ${r.level} · Câu ${r.number} · ${r.correct?'✓ Đúng':'↻ Cần luyện thêm'}`;list.appendChild(li)})}
-function enterStudent(person){activeStudent=person;gbActiveSeconds=0;gbLastTick=Date.now();gbLastInteraction=Date.now();el('studentIdentity').textContent=`👤 ${person.name} · ${person.cls}`;el('gate').classList.add('closed');restoreResumeProgress();renderHistory()}
+function enterStudent(person){activeStudent=person;gbActiveSeconds=0;gbLastTick=Date.now();gbLastInteraction=Date.now();el('studentIdentity').textContent=`👤 ${person.name} · ${person.cls}`;el('gate').classList.add('closed');restoreResumeProgress();renderHistory();setTimeout(()=>autoRecoverProgress(person.id),1200)}
 function identityKey(name,cls){return 'gb_dictation_identity_v1_'+JSON.stringify([name.trim().toLowerCase().normalize('NFC'),cls.replace(/\s+/g,'').toLowerCase().normalize('NFC')])}
 function rememberPerson(p){try{localStorage.setItem(identityKey(p.name,p.cls),p.id)}catch{}}
 studentForm.addEventListener('submit',e=>{e.preventDefault();const name=el('studentName').value.trim().replace(/\s+/g,' '),cls=el('studentClass').value.trim().replace(/\s+/g,' ');if(!name||!cls)return;let id='';try{id=localStorage.getItem(identityKey(name,cls))||'';const saved=JSON.parse(localStorage.getItem('gb_dictation_student_v1')||'null');if(!id&&saved&&identityKey(saved.name,saved.cls)===identityKey(name,cls))id=saved.id}catch{}if(!id)id=(typeof crypto!=='undefined'&&crypto.randomUUID)?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2);const person={id,name,cls};rememberPerson(person);try{localStorage.setItem('gb_dictation_student_v1',JSON.stringify(person))}catch{}enterStudent(person)});
@@ -227,4 +227,24 @@ function saveAchievementPNG(){
     },'image/png');
   }catch(err){console.error(err);status.textContent='Không tạo được ảnh trên trình duyệt này. Hãy thử Chrome hoặc Edge.'}
 }
+
+var gbRecoveryBusy=false;
+var gbRecoverySeen=new Set();
+function autoRecoverProgress(id){if(activeStudent?.id!==id||gbRecoverySeen.has(id))return;gbRecoverySeen.add(id);if(Object.values(completed).some(a=>a.length))recoverMyProgress();}
+async function recoverMyProgress(){
+  if(!activeStudent||gbRecoveryBusy)return;
+  const person={...activeStudent},status=el('gbSyncStatus'),btn=el('gbSyncButton');
+  const dates=new Map();for(const r of getHistory())if(r.correct&&!dates.has(r.level+'|'+r.number))dates.set(r.level+'|'+r.number,r.date);
+  const questions=[];for(const l of Object.keys(banks))for(const i of new Set(completed[l]||[]))if(Number.isInteger(i)&&i>=0&&i<banks[l].length)questions.push({level:l,number:i+1,date:dates.get(l+'|'+(i+1))||''});
+  if(!questions.length){status.textContent='Chưa có câu hoàn thành trên thiết bị này.';return;}
+  gbRecoveryBusy=true;btn.disabled=true;status.textContent='Đang đối chiếu tiến độ…';
+  const payload=JSON.stringify({kind:'recover',studentId:person.id,name:person.name,cls:person.cls,questions});
+  try{
+    const response=await fetch(GOOGLE_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:payload});
+    const data=await response.json();if(!response.ok||data.ok!==true||data.confirmed!==questions.length)throw new Error('Not confirmed');
+    if(activeStudent?.id===person.id)status.textContent=`Đã xác nhận ${data.confirmed} câu; bổ sung ${data.added} câu. Bảng thống kê cập nhật sau khoảng 5 phút.`;
+  }catch(e){if(activeStudent?.id===person.id)status.textContent='Chưa xác nhận được đồng bộ. Hãy thử lại hoặc nhờ trung tâm kiểm tra Google Sheets.';}
+  finally{gbRecoveryBusy=false;btn.disabled=false;}
+}
+(function(){const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Finish Practice'));if(!b)return;const wrap=document.createElement('div');wrap.style.margin='12px 0';const btn=document.createElement('button');btn.type='button';btn.id='gbSyncButton';btn.textContent='🔄 Sync My Progress / Đồng bộ tiến độ';btn.onclick=recoverMyProgress;const status=document.createElement('div');status.id='gbSyncStatus';status.setAttribute('role','status');status.style.fontSize='14px';wrap.append(btn,status);b.insertAdjacentElement('afterend',wrap);})();
 </script></body></html>
